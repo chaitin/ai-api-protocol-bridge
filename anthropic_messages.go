@@ -43,6 +43,7 @@ func (a AnthropicMessagesAdapter) DecodeRequest(raw []byte) (*LLMRequest, error)
 		prompt = append(prompt, decoded)
 	}
 
+	reasoning, budget, effort := decodeAnthropicThinking(request.Thinking, request.OutputConfig)
 	return &LLMRequest{
 		Protocol:              ProtocolAnthropicMessages,
 		Model:                 request.Model,
@@ -54,9 +55,9 @@ func (a AnthropicMessagesAdapter) DecodeRequest(raw []byte) (*LLMRequest, error)
 		TopK:                  request.TopK,
 		ResponseFormat:        decodeAnthropicOutputConfig(request.OutputConfig),
 		Cache:                 decodeAnthropicCache(request),
-		Reasoning:             decodeAnthropicThinking(request.Thinking),
-		ReasoningBudgetTokens: decodeAnthropicThinkingBudget(request.Thinking),
-		ReasoningEffort:       decodeAnthropicReasoningEffort(request.Thinking),
+		Reasoning:             reasoning,
+		ReasoningBudgetTokens: budget,
+		ReasoningEffort:       effort,
 		Tools:                 decodeAnthropicTools(request.Tools),
 		ToolChoice:            decodeAnthropicToolChoice(request.ToolChoice),
 		ParallelToolCalls:     decodeAnthropicParallelToolCalls(request.ToolChoice),
@@ -116,8 +117,8 @@ func (a AnthropicMessagesAdapter) EncodeRequest(req *LLMRequest, opts EncodeRequ
 	return json.Marshal(request)
 }
 
-func sanitizeAnthropicToolChoice(choice *ToolChoice, thinking any) *ToolChoice {
-	if thinking == nil || choice == nil {
+func sanitizeAnthropicToolChoice(choice *ToolChoice, thinking *anthropicThinking) *ToolChoice {
+	if thinking == nil || thinking.Type == "disabled" || choice == nil {
 		return choice
 	}
 	if choice.Type == ToolChoiceRequired || choice.Type == ToolChoiceTool {
@@ -876,54 +877,27 @@ func encodeAnthropicToolResult(result *ToolResultPart, recorder *lossRecorder, p
 	return block
 }
 
-func decodeAnthropicThinking(raw any) *bool {
-	if len(asRawMessage(raw)) == 0 || string(asRawMessage(raw)) == "null" {
-		return nil
+func decodeAnthropicThinking(thinking *anthropicThinking, config *anthropicOutputConfig) (*bool, *int, string) {
+	if thinking == nil {
+		return nil, nil, ""
 	}
-	var thinking struct {
-		Type string `json:"type"`
-	}
-	if err := json.Unmarshal(asRawMessage(raw), &thinking); err != nil {
-		return nil
-	}
-	// "adaptive" is Anthropic's mode where the model decides how much to think.
-	// Reading it as disabled dropped thinking from a request that asked for it,
-	// and the separate level decode already reports it as high.
-	enabled := thinking.Type == "enabled" || thinking.Type == "adaptive"
-	return &enabled
-}
-
-func decodeAnthropicThinkingBudget(raw any) *int {
-	if len(asRawMessage(raw)) == 0 || string(asRawMessage(raw)) == "null" {
-		return nil
-	}
-	var thinking struct {
-		Type         string `json:"type"`
-		BudgetTokens *int   `json:"budget_tokens"`
-	}
-	if err := json.Unmarshal(asRawMessage(raw), &thinking); err != nil || thinking.Type != "enabled" {
-		return nil
-	}
-	return thinking.BudgetTokens
-}
-
-func decodeAnthropicReasoningEffort(thinking any) string {
-	if len(asRawMessage(thinking)) == 0 || string(asRawMessage(thinking)) == "null" {
-		return ""
-	}
-	var decoded struct {
-		Type string `json:"type"`
-	}
-	if err := json.Unmarshal(asRawMessage(thinking), &decoded); err != nil {
-		return ""
-	}
-	switch decoded.Type {
+	switch thinking.Type {
+	case "enabled":
+		enabled := true
+		return &enabled, thinking.BudgetTokens, ""
 	case "adaptive":
-		return "high"
+		enabled := true
+		if config != nil {
+			if effort := strings.TrimSpace(config.Effort); effort != "" {
+				return &enabled, nil, effort
+			}
+		}
+		return &enabled, nil, "high"
 	case "disabled":
-		return "none"
+		enabled := false
+		return &enabled, nil, "none"
 	default:
-		return ""
+		return nil, nil, ""
 	}
 }
 
@@ -948,7 +922,7 @@ func reasoningBudgetForEffort(effort string) (int, bool) {
 	}
 }
 
-// encodeAnthropicThinking builds the thinking field, or nil when thinking is off.
+// encodeAnthropicThinking leaves thinking unspecified only when no setting can be sent.
 //
 // The budget comes from an explicit budget first, then from the reasoning level,
 // and only then from the bare enabled flag. Anthropic requires the budget to
@@ -956,12 +930,9 @@ func reasoningBudgetForEffort(effort string) (int, bool) {
 // the room available — asking for "high" must not quietly turn thinking off —
 // while an explicit budget is the caller's own number and is reported rather than
 // rewritten.
-func encodeAnthropicThinking(reasoning *bool, effort string, budgetTokens *int, maxTokens *int, recorder *lossRecorder) any {
-	if reasoning != nil && !*reasoning {
-		return nil
-	}
-	if strings.EqualFold(strings.TrimSpace(effort), "none") {
-		return nil
+func encodeAnthropicThinking(reasoning *bool, effort string, budgetTokens *int, maxTokens *int, recorder *lossRecorder) *anthropicThinking {
+	if reasoningDisabled(reasoning, effort) {
+		return &anthropicThinking{Type: "disabled"}
 	}
 
 	budget := budgetTokens
@@ -1005,7 +976,7 @@ func encodeAnthropicThinking(reasoning *bool, effort string, budgetTokens *int, 
 		}
 		return nil
 	}
-	return map[string]any{"type": "enabled", "budget_tokens": resolved}
+	return &anthropicThinking{Type: "enabled", BudgetTokens: &resolved}
 }
 
 func decodeAnthropicCache(request anthropicRequest) *bool {
@@ -1331,8 +1302,13 @@ type anthropicRequest struct {
 	Tools         []anthropicTool        `json:"tools,omitempty"`
 	ToolChoice    *anthropicToolChoice   `json:"tool_choice,omitempty"`
 	Stream        bool                   `json:"stream,omitempty"`
-	Thinking      any                    `json:"thinking,omitempty"`
+	Thinking      *anthropicThinking     `json:"thinking,omitempty"`
 	Metadata      *anthropicMetadata     `json:"metadata,omitempty"`
+}
+
+type anthropicThinking struct {
+	Type         string `json:"type"`
+	BudgetTokens *int   `json:"budget_tokens,omitempty"`
 }
 
 type anthropicMetadata struct {
@@ -1475,6 +1451,7 @@ type anthropicToolChoice struct {
 }
 
 type anthropicOutputConfig struct {
+	Effort string                 `json:"effort,omitempty"`
 	Format *anthropicOutputFormat `json:"format,omitempty"`
 }
 

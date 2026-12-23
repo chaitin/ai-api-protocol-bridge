@@ -826,9 +826,8 @@ func decodeChatReasoningEffort(effort string) (*bool, string) {
 }
 
 // normalizeReasoningEffort lowercases a level and folds in the words that mean
-// the same thing. It deliberately keeps a level it does not recognise: narrowing
-// the vocabulary is the encoder's job, and decoding is where the caller's word
-// should survive so an upstream that understands it still receives it.
+// the same thing. It preserves other levels so an upstream that understands
+// them can receive them unchanged.
 func normalizeReasoningEffort(effort string) string {
 	level := strings.ToLower(strings.TrimSpace(effort))
 	switch level {
@@ -838,17 +837,9 @@ func normalizeReasoningEffort(effort string) string {
 	return level
 }
 
-// normalizeChatReasoningEffort narrows a level to the words chat documents —
-// minimal, low, medium and high. A level above high becomes high rather than
-// being sent as a word a chat endpoint may reject; Responses, which does accept
-// the higher levels, keeps them.
-func normalizeChatReasoningEffort(effort string) string {
-	switch level := normalizeReasoningEffort(effort); level {
-	case "xhigh", "max":
-		return "high"
-	default:
-		return level
-	}
+// False and an explicit off level both override positive reasoning hints.
+func reasoningDisabled(enabled *bool, effort string) bool {
+	return (enabled != nil && !*enabled) || normalizeReasoningEffort(effort) == "none"
 }
 
 // encodeOpenAIChatReasoningEffort picks the level to send, preferring the richest
@@ -857,16 +848,14 @@ func encodeOpenAIChatReasoningEffort(req *LLMRequest) string {
 	if req == nil {
 		return ""
 	}
-	if level := normalizeChatReasoningEffort(req.ReasoningEffort); level != "" {
-		if level == "none" {
-			// Chat has no word for "off"; omitting the field is how a request
-			// declines reasoning.
-			return ""
-		}
+	if reasoningDisabled(req.Reasoning, req.ReasoningEffort) {
+		return "none"
+	}
+	if level := normalizeReasoningEffort(req.ReasoningEffort); level != "" {
 		return level
 	}
 	if req.ReasoningBudgetTokens != nil {
-		return normalizeChatReasoningEffort(mapReasoningBudgetToOpenAIEffort(*req.ReasoningBudgetTokens))
+		return mapReasoningBudgetToOpenAIEffort(*req.ReasoningBudgetTokens)
 	}
 	if req.Reasoning != nil && *req.Reasoning {
 		return "medium"

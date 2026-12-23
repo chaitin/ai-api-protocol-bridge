@@ -837,8 +837,11 @@ func TestOpenAIChatToAnthropicBridgeDisablesThinkingForUnsignedToolContinuation(
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatalf("json.Unmarshal() error = %v", err)
 	}
-	if _, ok := decoded["thinking"]; ok {
-		t.Fatalf("thinking should be omitted for unsigned OpenAI tool continuations: %+v", decoded["thinking"])
+	if thinking, _ := decoded["thinking"].(map[string]any); len(thinking) != 1 || thinking["type"] != "disabled" {
+		t.Fatalf("thinking should be explicitly disabled for unsigned tool history: %+v", decoded["thinking"])
+	}
+	if len(req.Warnings) != 1 || req.Warnings[0].Code != LossDroppedReasoning {
+		t.Fatalf("warnings = %+v, want a dropped-reasoning report", req.Warnings)
 	}
 	messages := decoded["messages"].([]any)
 	assistantContent := messages[1].(map[string]any)["content"].([]any)
