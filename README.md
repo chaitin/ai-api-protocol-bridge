@@ -233,7 +233,9 @@ _ = adapter
 - `MaxOutputTokens`、`Temperature`、`StopSequences`、`TopP`、`TopK` 等生成参数。
 - `ResponseFormat`：文本或 JSON 输出格式。
 - `Reasoning`、`ReasoningBudgetTokens`、`ReasoningEffort`、`ReasoningSummary`：
-  reasoning 相关配置。
+  reasoning 相关配置。Anthropic 的 adaptive thinking 优先使用 `output_config.effort`；
+  转换到 OpenAI Chat 或 Responses 时，显式关闭推理会发送 `none`，而未设置时省略该字段。
+  目标模型需要支持所发送的推理选项。
 - `Tools`、`ToolChoice`、`ParallelToolCalls`：工具声明与工具选择策略。
 - `State`、`Include`、`Cache`、`Metadata`：协议可选能力。
 

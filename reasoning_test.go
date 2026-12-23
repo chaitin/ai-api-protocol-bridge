@@ -225,3 +225,66 @@ func TestThinkingBudgetBecomesAReasoningLevel(t *testing.T) {
 }
 
 func boolPtr(value bool) *bool { return &value }
+
+func TestAnthropicThinkingEffortReachesOpenAIUpstream(t *testing.T) {
+	for _, tc := range []struct {
+		name, options           string
+		wantResponses, wantChat string
+	}{
+		{name: "low", options: `,"thinking":{"type":"adaptive"},"output_config":{"effort":"low"}`, wantResponses: "low", wantChat: "low"},
+		{name: "medium", options: `,"thinking":{"type":"adaptive"},"output_config":{"effort":"medium"}`, wantResponses: "medium", wantChat: "medium"},
+		{name: "high", options: `,"thinking":{"type":"adaptive"},"output_config":{"effort":"high"}`, wantResponses: "high", wantChat: "high"},
+		{name: "xhigh", options: `,"thinking":{"type":"adaptive"},"output_config":{"effort":"xhigh"}`, wantResponses: "xhigh", wantChat: "high"},
+		{name: "max", options: `,"thinking":{"type":"adaptive"},"output_config":{"effort":"max"}`, wantResponses: "max", wantChat: "high"},
+		{name: "adaptive default", options: `,"thinking":{"type":"adaptive"}`, wantResponses: "high", wantChat: "high"},
+		{name: "disabled wins over effort", options: `,"thinking":{"type":"disabled"},"output_config":{"effort":"high"}`, wantResponses: "none", wantChat: "none"},
+		{name: "effort alone does not enable thinking", options: `,"output_config":{"effort":"high"}`},
+		{name: "omitted"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"model":"claude","max_tokens":16384,"messages":[{"role":"user","content":"Hello"}]` + tc.options + `}`
+			req, err := NewAnthropicMessagesAdapter().DecodeRequest([]byte(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertOpenAIUpstreamEffort(t, req, ProtocolOpenAIResponses, tc.wantResponses)
+			assertOpenAIUpstreamEffort(t, req, ProtocolOpenAIChat, tc.wantChat)
+		})
+	}
+}
+
+func TestChatToResponsesDistinguishesExplicitNoneFromOmittedEffort(t *testing.T) {
+	for _, effort := range []string{"none", ""} {
+		assertOpenAIUpstreamEffort(t, decodeChatReasoningLevel(t, effort), ProtocolOpenAIResponses, effort)
+	}
+}
+
+func assertOpenAIUpstreamEffort(t *testing.T, req *LLMRequest, protocol Protocol, want string) {
+	t.Helper()
+	bridge, ok := NewCrossFamilyBridgeForProtocol(req.Protocol, protocol)
+	if !ok {
+		t.Fatalf("no bridge from %s to %s", req.Protocol, protocol)
+	}
+	raw, err := bridge.EncodeUpstreamRequest(req, EncodeRequestOptions{Model: "upstream-model"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatal(err)
+	}
+	field := "reasoning_effort"
+	got := payload[field]
+	if protocol == ProtocolOpenAIResponses {
+		field = "reasoning"
+		config, _ := payload[field].(map[string]any)
+		got = config["effort"]
+	}
+	if want == "" {
+		if _, exists := payload[field]; exists {
+			t.Errorf("%s %s = %v, want omitted", protocol, field, payload[field])
+		}
+	} else if got != want {
+		t.Errorf("%s %s effort = %v, want %q", protocol, field, got, want)
+	}
+}

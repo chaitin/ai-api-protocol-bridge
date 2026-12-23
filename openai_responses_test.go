@@ -391,14 +391,15 @@ func TestOpenAIResponsesEncodeRequestMapsReasoningBudgetToEffort(t *testing.T) {
 	}
 }
 
-func TestOpenAIResponsesEncodeRequestOmitsReasoningForNoneEffort(t *testing.T) {
+func TestOpenAIResponsesEncodeRequestPreservesExplicitNoneEffort(t *testing.T) {
 	adapter := NewOpenAIResponsesAdapter()
 	reasoning := true
 	req := &LLMRequest{
-		Model:           "gpt-5.4",
-		Prompt:          []Message{{Role: RoleUser, Parts: []Part{{Type: PartText, Text: &TextPart{Text: "Hello"}}}}},
-		Reasoning:       &reasoning,
-		ReasoningEffort: "none",
+		Model:            "gpt-5.4",
+		Prompt:           []Message{{Role: RoleUser, Parts: []Part{{Type: PartText, Text: &TextPart{Text: "Hello"}}}}},
+		Reasoning:        &reasoning,
+		ReasoningEffort:  "none",
+		ReasoningSummary: "auto",
 	}
 
 	raw, err := adapter.EncodeRequest(req, EncodeRequestOptions{Model: "upstream-gpt"})
@@ -410,8 +411,9 @@ func TestOpenAIResponsesEncodeRequestOmitsReasoningForNoneEffort(t *testing.T) {
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatalf("Unmarshal() error = %v", err)
 	}
-	if _, ok := decoded["reasoning"]; ok {
-		t.Fatalf("reasoning should be omitted: %+v", decoded["reasoning"])
+	reasoningConfig, _ := decoded["reasoning"].(map[string]any)
+	if len(reasoningConfig) != 1 || reasoningConfig["effort"] != "none" {
+		t.Fatalf("reasoning = %+v, want only effort none", reasoningConfig)
 	}
 }
 

@@ -426,7 +426,7 @@ func encodeOpenAIResponsesReasoningConfig(req *LLMRequest) any {
 	}
 	effort := strings.TrimSpace(req.ReasoningEffort)
 	if effort == "none" {
-		return nil
+		return map[string]any{"effort": "none"}
 	}
 	config := map[string]any{}
 	if effort != "" {

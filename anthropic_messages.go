@@ -56,7 +56,7 @@ func (a AnthropicMessagesAdapter) DecodeRequest(raw []byte) (*LLMRequest, error)
 		Cache:                 decodeAnthropicCache(request),
 		Reasoning:             decodeAnthropicThinking(request.Thinking),
 		ReasoningBudgetTokens: decodeAnthropicThinkingBudget(request.Thinking),
-		ReasoningEffort:       decodeAnthropicReasoningEffort(request.Thinking),
+		ReasoningEffort:       decodeAnthropicReasoningEffort(request.Thinking, request.OutputConfig),
 		Tools:                 decodeAnthropicTools(request.Tools),
 		ToolChoice:            decodeAnthropicToolChoice(request.ToolChoice),
 		ParallelToolCalls:     decodeAnthropicParallelToolCalls(request.ToolChoice),
@@ -887,8 +887,8 @@ func decodeAnthropicThinking(raw any) *bool {
 		return nil
 	}
 	// "adaptive" is Anthropic's mode where the model decides how much to think.
-	// Reading it as disabled dropped thinking from a request that asked for it,
-	// and the separate level decode already reports it as high.
+	// The separate effort field controls how much the model thinks, not
+	// whether thinking is enabled.
 	enabled := thinking.Type == "enabled" || thinking.Type == "adaptive"
 	return &enabled
 }
@@ -907,7 +907,7 @@ func decodeAnthropicThinkingBudget(raw any) *int {
 	return thinking.BudgetTokens
 }
 
-func decodeAnthropicReasoningEffort(thinking any) string {
+func decodeAnthropicReasoningEffort(thinking any, config *anthropicOutputConfig) string {
 	if len(asRawMessage(thinking)) == 0 || string(asRawMessage(thinking)) == "null" {
 		return ""
 	}
@@ -919,6 +919,11 @@ func decodeAnthropicReasoningEffort(thinking any) string {
 	}
 	switch decoded.Type {
 	case "adaptive":
+		if config != nil {
+			if effort := strings.TrimSpace(config.Effort); effort != "" {
+				return effort
+			}
+		}
 		return "high"
 	case "disabled":
 		return "none"
@@ -1475,6 +1480,7 @@ type anthropicToolChoice struct {
 }
 
 type anthropicOutputConfig struct {
+	Effort string                 `json:"effort,omitempty"`
 	Format *anthropicOutputFormat `json:"format,omitempty"`
 }
 

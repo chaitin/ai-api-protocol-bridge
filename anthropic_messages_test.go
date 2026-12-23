@@ -381,8 +381,8 @@ func TestAnthropicMessagesDecodeAdaptiveThinkingEnablesReasoning(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DecodeRequest() error = %v", err)
 	}
-	if req.ReasoningEffort != "high" {
-		t.Fatalf("ReasoningEffort = %q, want high", req.ReasoningEffort)
+	if req.ReasoningEffort != "max" {
+		t.Fatalf("ReasoningEffort = %q, want max", req.ReasoningEffort)
 	}
 	if req.Reasoning == nil || !*req.Reasoning {
 		t.Fatalf("Reasoning = %v, want enabled", req.Reasoning)

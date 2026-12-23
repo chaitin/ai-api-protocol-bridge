@@ -838,8 +838,8 @@ func normalizeReasoningEffort(effort string) string {
 	return level
 }
 
-// normalizeChatReasoningEffort narrows a level to the words chat documents —
-// minimal, low, medium and high. A level above high becomes high rather than
+// normalizeChatReasoningEffort caps positive effort for Chat compatibility.
+// A level above high becomes high rather than
 // being sent as a word a chat endpoint may reject; Responses, which does accept
 // the higher levels, keeps them.
 func normalizeChatReasoningEffort(effort string) string {
@@ -858,11 +858,6 @@ func encodeOpenAIChatReasoningEffort(req *LLMRequest) string {
 		return ""
 	}
 	if level := normalizeChatReasoningEffort(req.ReasoningEffort); level != "" {
-		if level == "none" {
-			// Chat has no word for "off"; omitting the field is how a request
-			// declines reasoning.
-			return ""
-		}
 		return level
 	}
 	if req.ReasoningBudgetTokens != nil {
