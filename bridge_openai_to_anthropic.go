@@ -2,16 +2,14 @@ package protocolbridge
 
 import "strings"
 
-func encodeAnthropicThinkingForOpenAIInbound(req *LLMRequest, maxTokens *int, recorder *lossRecorder) any {
+func encodeAnthropicThinkingForOpenAIInbound(req *LLMRequest, maxTokens *int, recorder *lossRecorder) *anthropicThinking {
 	if req == nil {
 		return nil
 	}
 	thinking := encodeAnthropicThinking(req.Reasoning, req.ReasoningEffort, req.ReasoningBudgetTokens, maxTokens, recorder)
-	if thinking == nil {
-		return nil
-	}
-	if hasUnsignedOpenAIToolContinuation(req.Prompt) {
-		return nil
+	if thinking != nil && thinking.Type == "enabled" && hasUnsignedOpenAIToolContinuation(req.Prompt) {
+		recorder.report(LossDroppedReasoning, "thinking", "thinking was disabled because the OpenAI tool history has no signed reasoning", SeverityWarning)
+		return &anthropicThinking{Type: "disabled"}
 	}
 	return thinking
 }

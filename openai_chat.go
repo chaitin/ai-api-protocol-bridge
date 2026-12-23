@@ -837,11 +837,19 @@ func normalizeReasoningEffort(effort string) string {
 	return level
 }
 
+// False and an explicit off level both override positive reasoning hints.
+func reasoningDisabled(enabled *bool, effort string) bool {
+	return (enabled != nil && !*enabled) || normalizeReasoningEffort(effort) == "none"
+}
+
 // encodeOpenAIChatReasoningEffort picks the level to send, preferring the richest
 // signal the unified request carries.
 func encodeOpenAIChatReasoningEffort(req *LLMRequest) string {
 	if req == nil {
 		return ""
+	}
+	if reasoningDisabled(req.Reasoning, req.ReasoningEffort) {
+		return "none"
 	}
 	if level := normalizeReasoningEffort(req.ReasoningEffort); level != "" {
 		return level

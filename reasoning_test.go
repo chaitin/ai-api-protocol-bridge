@@ -89,15 +89,78 @@ func TestReasoningEffortDrivesTheAnthropicThinkingBudget(t *testing.T) {
 	}
 }
 
-func TestReasoningEffortNoneDoesNotEnableThinking(t *testing.T) {
-	thinking, _ := anthropicThinkingFor(t, `{"model":"gpt-5.4","reasoning_effort":"none","messages":[{"role":"user","content":"Hello"}]}`, nil)
-	if thinking != nil {
-		t.Fatalf("thinking = %+v, want none", thinking)
+func TestOpenAIToAnthropicDistinguishesExplicitOffFromOmission(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		protocol Protocol
+		body     string
+	}{
+		{"chat", ProtocolOpenAIChat, `{"model":"gpt-5.4","messages":[{"role":"user","content":"Hello"}]}`},
+		{"responses", ProtocolOpenAIResponses, `{"model":"gpt-5.4","input":"Hello"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			adapter := NewOpenAIChatAdapter().DecodeRequest
+			setting := `,"reasoning_effort":"none"`
+			if tc.protocol == ProtocolOpenAIResponses {
+				adapter = NewOpenAIResponsesAdapter().DecodeRequest
+				setting = `,"reasoning":{"effort":"none"}`
+			}
+			bridge, _ := NewCrossFamilyBridgeForProtocol(tc.protocol, ProtocolAnthropicMessages)
+			for _, off := range []bool{false, true} {
+				body := tc.body
+				if off {
+					body = body[:len(body)-1] + setting + "}"
+				}
+				req, err := adapter([]byte(body))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if off && (req.Reasoning == nil || *req.Reasoning) {
+					t.Fatalf("Reasoning = %v, want disabled", req.Reasoning)
+				}
+				req.Tools = []Tool{{Type: ToolFunction, Name: "lookup", InputSchema: map[string]any{"type": "object"}}}
+				req.ToolChoice = &ToolChoice{Type: ToolChoiceTool, ToolName: "lookup"}
+				raw, err := bridge.EncodeUpstreamRequest(req, EncodeRequestOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var payload map[string]any
+				if err := json.Unmarshal(raw, &payload); err != nil {
+					t.Fatal(err)
+				}
+				if off {
+					thinking, _ := payload["thinking"].(map[string]any)
+					if len(thinking) != 1 || thinking["type"] != "disabled" {
+						t.Fatalf("thinking = %v, want only type disabled", payload["thinking"])
+					}
+				} else if _, exists := payload["thinking"]; exists {
+					t.Fatalf("thinking = %v, want omitted", payload["thinking"])
+				}
+				if choice, _ := payload["tool_choice"].(map[string]any); choice["type"] != "tool" || choice["name"] != "lookup" {
+					t.Fatalf("forced tool lost: %v", choice)
+				}
+			}
+		})
 	}
+}
 
-	req := decodeChatReasoningLevel(t, "none")
-	if req.Reasoning == nil || *req.Reasoning {
-		t.Fatalf("Reasoning = %v, want disabled", req.Reasoning)
+func TestExplicitReasoningDisabledOverridesPositiveHints(t *testing.T) {
+	for _, adapter := range []Adapter{NewOpenAIChatAdapter(), NewOpenAIResponsesAdapter(), NewAnthropicMessagesAdapter()} {
+		t.Run(string(adapter.Protocol()), func(t *testing.T) {
+			budget := 4096
+			req := &LLMRequest{Model: "test", Reasoning: boolPtr(false), ReasoningEffort: "high", ReasoningBudgetTokens: &budget, ReasoningSummary: "auto"}
+			raw, err := adapter.EncodeRequest(req, EncodeRequestOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			decoded, err := adapter.DecodeRequest(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if decoded.Reasoning == nil || *decoded.Reasoning || decoded.ReasoningEffort != "none" || decoded.ReasoningBudgetTokens != nil || decoded.ReasoningSummary != "" {
+				t.Fatalf("expected only an explicit off setting, got %s", raw)
+			}
+		})
 	}
 }
 

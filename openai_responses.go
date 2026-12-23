@@ -410,7 +410,7 @@ func decodeOpenAIResponsesReasoningDetails(raw any) (*bool, string, string) {
 		enabled := true
 		return &enabled, "", ""
 	}
-	effort := strings.TrimSpace(config.Effort)
+	effort := normalizeReasoningEffort(config.Effort)
 	summary := strings.TrimSpace(config.Summary)
 	if effort == "none" {
 		enabled := false
@@ -424,12 +424,11 @@ func encodeOpenAIResponsesReasoningConfig(req *LLMRequest) any {
 	if req == nil {
 		return nil
 	}
-	effort := strings.TrimSpace(req.ReasoningEffort)
-	if effort == "none" {
+	if reasoningDisabled(req.Reasoning, req.ReasoningEffort) {
 		return map[string]any{"effort": "none"}
 	}
 	config := map[string]any{}
-	if effort != "" {
+	if effort := normalizeReasoningEffort(req.ReasoningEffort); effort != "" {
 		config["effort"] = effort
 	} else if req.ReasoningBudgetTokens != nil {
 		config["effort"] = mapReasoningBudgetToOpenAIEffort(*req.ReasoningBudgetTokens)

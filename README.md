@@ -235,7 +235,9 @@ _ = adapter
 - `Reasoning`、`ReasoningBudgetTokens`、`ReasoningEffort`、`ReasoningSummary`：
   reasoning 相关配置。Anthropic 的 adaptive thinking 优先使用 `output_config.effort`；
   转换到 OpenAI Chat 或 Responses 时，均保留 `xhigh`、`max` 等明确档位，不降为 `high`。
-  显式关闭推理会发送 `none`，而未设置时省略该字段。目标模型需要支持所发送的推理选项。
+  显式关闭推理时，OpenAI 发送 `none`，Anthropic 发送 `thinking.type: disabled`；未设置则省略对应字段。
+  OpenAI 工具历史缺少签名推理且请求开启推理时，转为 Anthropic 会显式关闭并记录转换警告。
+  目标模型需要支持所发送的推理选项。
 - `Tools`、`ToolChoice`、`ParallelToolCalls`：工具声明与工具选择策略。
 - `State`、`Include`、`Cache`、`Metadata`：协议可选能力。
 
