@@ -173,18 +173,16 @@ func TestThinkingBudgetIsClampedOrReported(t *testing.T) {
 	})
 }
 
-// The reverse direction: a budget becomes the nearest level. Chat documents up
-// to "high", so the Responses-only "xhigh" reads back as high there.
+// Chat and Responses use the same level when translating a thinking budget.
 func TestThinkingBudgetBecomesAReasoningLevel(t *testing.T) {
 	cases := []struct {
-		budget     int
-		wantChat   string
-		wantRespon string
+		budget int
+		want   string
 	}{
-		{1024, "medium", "medium"},
-		{2048, "medium", "medium"},
-		{4096, "high", "high"},
-		{8192, "high", "xhigh"},
+		{1024, "medium"},
+		{2048, "medium"},
+		{4096, "high"},
+		{8192, "xhigh"},
 	}
 	for _, tc := range cases {
 		budget := tc.budget
@@ -205,8 +203,8 @@ func TestThinkingBudgetBecomesAReasoningLevel(t *testing.T) {
 		if err := json.Unmarshal(chatRaw, &chatDecoded); err != nil {
 			t.Fatalf("Unmarshal() error = %v", err)
 		}
-		if got := chatDecoded["reasoning_effort"]; got != tc.wantChat {
-			t.Fatalf("budget %d: chat reasoning_effort = %v, want %s", tc.budget, got, tc.wantChat)
+		if got := chatDecoded["reasoning_effort"]; got != tc.want {
+			t.Fatalf("budget %d: chat reasoning_effort = %v, want %s", tc.budget, got, tc.want)
 		}
 
 		responsesRaw, err := NewOpenAIResponsesAdapter().EncodeRequest(req, EncodeRequestOptions{Model: "gpt-5.4"})
@@ -218,8 +216,8 @@ func TestThinkingBudgetBecomesAReasoningLevel(t *testing.T) {
 			t.Fatalf("Unmarshal() error = %v", err)
 		}
 		reasoning, _ := responsesDecoded["reasoning"].(map[string]any)
-		if got := reasoning["effort"]; got != tc.wantRespon {
-			t.Fatalf("budget %d: responses effort = %v, want %s", tc.budget, got, tc.wantRespon)
+		if got := reasoning["effort"]; got != tc.want {
+			t.Fatalf("budget %d: responses effort = %v, want %s", tc.budget, got, tc.want)
 		}
 	}
 }
@@ -228,16 +226,15 @@ func boolPtr(value bool) *bool { return &value }
 
 func TestAnthropicThinkingEffortReachesOpenAIUpstream(t *testing.T) {
 	for _, tc := range []struct {
-		name, options           string
-		wantResponses, wantChat string
+		name, options, want string
 	}{
-		{name: "low", options: `,"thinking":{"type":"adaptive"},"output_config":{"effort":"low"}`, wantResponses: "low", wantChat: "low"},
-		{name: "medium", options: `,"thinking":{"type":"adaptive"},"output_config":{"effort":"medium"}`, wantResponses: "medium", wantChat: "medium"},
-		{name: "high", options: `,"thinking":{"type":"adaptive"},"output_config":{"effort":"high"}`, wantResponses: "high", wantChat: "high"},
-		{name: "xhigh", options: `,"thinking":{"type":"adaptive"},"output_config":{"effort":"xhigh"}`, wantResponses: "xhigh", wantChat: "high"},
-		{name: "max", options: `,"thinking":{"type":"adaptive"},"output_config":{"effort":"max"}`, wantResponses: "max", wantChat: "high"},
-		{name: "adaptive default", options: `,"thinking":{"type":"adaptive"}`, wantResponses: "high", wantChat: "high"},
-		{name: "disabled wins over effort", options: `,"thinking":{"type":"disabled"},"output_config":{"effort":"high"}`, wantResponses: "none", wantChat: "none"},
+		{name: "low", options: `,"thinking":{"type":"adaptive"},"output_config":{"effort":"low"}`, want: "low"},
+		{name: "medium", options: `,"thinking":{"type":"adaptive"},"output_config":{"effort":"medium"}`, want: "medium"},
+		{name: "high", options: `,"thinking":{"type":"adaptive"},"output_config":{"effort":"high"}`, want: "high"},
+		{name: "xhigh", options: `,"thinking":{"type":"adaptive"},"output_config":{"effort":"xhigh"}`, want: "xhigh"},
+		{name: "max", options: `,"thinking":{"type":"adaptive"},"output_config":{"effort":"max"}`, want: "max"},
+		{name: "adaptive default", options: `,"thinking":{"type":"adaptive"}`, want: "high"},
+		{name: "disabled wins over effort", options: `,"thinking":{"type":"disabled"},"output_config":{"effort":"high"}`, want: "none"},
 		{name: "effort alone does not enable thinking", options: `,"output_config":{"effort":"high"}`},
 		{name: "omitted"},
 	} {
@@ -247,8 +244,8 @@ func TestAnthropicThinkingEffortReachesOpenAIUpstream(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			assertOpenAIUpstreamEffort(t, req, ProtocolOpenAIResponses, tc.wantResponses)
-			assertOpenAIUpstreamEffort(t, req, ProtocolOpenAIChat, tc.wantChat)
+			assertOpenAIUpstreamEffort(t, req, ProtocolOpenAIResponses, tc.want)
+			assertOpenAIUpstreamEffort(t, req, ProtocolOpenAIChat, tc.want)
 		})
 	}
 }
@@ -256,6 +253,19 @@ func TestAnthropicThinkingEffortReachesOpenAIUpstream(t *testing.T) {
 func TestChatToResponsesDistinguishesExplicitNoneFromOmittedEffort(t *testing.T) {
 	for _, effort := range []string{"none", ""} {
 		assertOpenAIUpstreamEffort(t, decodeChatReasoningLevel(t, effort), ProtocolOpenAIResponses, effort)
+	}
+}
+
+func TestResponsesToChatPreservesHighReasoningLevels(t *testing.T) {
+	for _, effort := range []string{"xhigh", "max"} {
+		t.Run(effort, func(t *testing.T) {
+			body := `{"model":"gpt-5.4","input":"Hello","reasoning":{"effort":"` + effort + `"}}`
+			req, err := NewOpenAIResponsesAdapter().DecodeRequest([]byte(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertOpenAIUpstreamEffort(t, req, ProtocolOpenAIChat, effort)
+		})
 	}
 }
 
